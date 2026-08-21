@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { logger } from "./logger.js";
+import { fetchTranscript } from "youtube-transcript";
 
 const execFileAsync = promisify(execFile);
 
@@ -47,6 +48,7 @@ export interface YouTubeVideoInfo {
   views: number;
   likes: number | null;
   publishDate: string;
+  transcripts: string | null;
   duration: number;
   durationLabel: string;
   thumbnail: string;
@@ -70,7 +72,10 @@ function formatSize(bytes: number | null): string | null {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function parseYtDlpOutput(raw: unknown): YouTubeVideoInfo {
+// Pad number with zero
+const zeroPad = (num: number, places: number) => String(num).padStart(places, '0')
+
+async function parseYtDlpOutput(raw: unknown): Promise<YouTubeVideoInfo> {
   const d = raw as Record<string, unknown>;
   const rawFormats = (d.formats ?? []) as Record<string, unknown>[];
 
@@ -118,6 +123,22 @@ function parseYtDlpOutput(raw: unknown): YouTubeVideoInfo {
 
   const duration = (d.duration as number) ?? 0;
 
+  const transcriptItems = await fetchTranscript(d.id as string, { lang: "en"})
+  
+  // Extract items and timestamps
+  const transcripts = transcriptItems.map((t) => {
+    
+    const time = t.offset / 1000;
+    
+    let minutes = Math.floor(time / 60);
+    const hours = minutes > 59 ? Math.floor(minutes / 60) : 0;
+    minutes = minutes < 60 ? minutes : Math.floor(minutes % 60);
+    const seconds = Math.floor(time - minutes * 60);
+
+    return `[${zeroPad(hours, 2)}:${zeroPad(minutes, 2)}:${zeroPad(seconds, 2)}] ${t.text}`
+
+  }).join('\\n');
+
   return {
     id: (d.id as string) ?? "",
     title: (d.title as string) ?? "",
@@ -126,6 +147,7 @@ function parseYtDlpOutput(raw: unknown): YouTubeVideoInfo {
     views: (d.view_count as number) ?? 0,
     likes: (d.like_count as number) ?? null,
     publishDate: (d.upload_date as string) ?? "",
+    transcripts,
     duration,
     durationLabel: formatDuration(Math.round(duration)),
     thumbnail: (d.thumbnail as string) ?? "",
@@ -140,12 +162,14 @@ export async function extractInfo(url: string): Promise<YouTubeVideoInfo> {
     throw new Error(`Not a YouTube URL: ${trimmed}`);
   }
 
-  logger.info("Extracting info", { url: trimmed });
   const ytDlpPath = resolveYtDlp();
   const { stdout } = await execFileAsync(ytDlpPath, [
     "--dump-json",
     "--no-download",
-    "--youtube-skip-dash-manifest",
+    "--cookies-from-browser",
+    "firefox",
+    "--user-agent",
+    "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
     "--no-warnings",
     trimmed,
   ], {
@@ -154,6 +178,5 @@ export async function extractInfo(url: string): Promise<YouTubeVideoInfo> {
   });
 
   const parsed = JSON.parse(stdout);
-  logger.info("Extraction complete", { title: parsed.title });
-  return parseYtDlpOutput(parsed);
+  return await parseYtDlpOutput(parsed);
 }
