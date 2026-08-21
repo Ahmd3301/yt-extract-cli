@@ -25,6 +25,7 @@ export interface OutputJson {
     views: number;
     likes: number | null;
     publishDate: string;
+    transcripts: string | null;
     duration: number;
     durationLabel: string;
     thumbnail: string;
@@ -60,6 +61,7 @@ export function formatSuccess(info: YouTubeVideoInfo): OutputJson {
       views: info.views,
       likes: info.likes,
       publishDate: info.publishDate,
+      transcripts: info.transcripts,
       duration: info.duration,
       durationLabel: info.durationLabel,
       thumbnail: info.thumbnail,
